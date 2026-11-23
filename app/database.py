@@ -11,16 +11,31 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+_DB_INITIALIZED = False
+
+
 def get_connection() -> sqlite3.Connection:
+    global _DB_INITIALIZED
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
+    if not _DB_INITIALIZED:
+        _DB_INITIALIZED = True
+        _ensure_schema(conn)
     return conn
 
 
 def init_db() -> None:
-    with get_connection() as conn:
-        conn.executescript(
+    global _DB_INITIALIZED
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        _ensure_schema(conn)
+        _DB_INITIALIZED = True
+
+
+def _ensure_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS catmat_cache (
                 cache_key TEXT PRIMARY KEY,
@@ -66,29 +81,30 @@ def init_db() -> None:
             );
             """
         )
-        # Migração segura caso a tabela já exista sem a coluna tipo_objeto
-        cols = [r["name"] for r in conn.execute("PRAGMA table_info(search_monitors)").fetchall()]
-        if "tipo_objeto" not in cols:
-            conn.execute("ALTER TABLE search_monitors ADD COLUMN tipo_objeto TEXT DEFAULT 'todos'")
+    # Migração segura caso a tabela já exista sem a coluna tipo_objeto
+    cols = [r["name"] for r in conn.execute("PRAGMA table_info(search_monitors)").fetchall()]
+    if "tipo_objeto" not in cols:
+        conn.execute("ALTER TABLE search_monitors ADD COLUMN tipo_objeto TEXT DEFAULT 'todos'")
 
-        # Seed initial helpful monitors if empty
-        cur = conn.execute("SELECT COUNT(*) as c FROM search_monitors")
-        if cur.fetchone()["c"] == 0:
-            now = _utc_now()
-            defaults = [
-                ("Raio-X e Diagnóstico por Imagem (Brasil)", "Raio X", 6525, None, "", "", "recebendo_proposta", "todas", "material", now),
-                ("Equipamentos Médico-Cirúrgicos (Classe 6515)", "", 6515, None, "", "6", "recebendo_proposta", "todas", "material", now),
-                ("Engenharia Clínica e Manutenção Hospitalar", "Manutenção equipamento hospitalar", 8715, None, "", "", "recebendo_proposta", "todas", "servico", now),
-                ("Serviços de Telerradiologia e Exames de Imagem", "Telerradiologia", 9311, None, "", "", "recebendo_proposta", "todas", "servico", now),
-            ]
-            conn.executemany(
-                """
-                INSERT INTO search_monitors
-                (nome, query_text, codigo_classe, codigo_pdm, uf, modalidade, status_filtro, fonte, tipo_objeto, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                defaults,
-            )
+    # Seed initial helpful monitors if empty
+    cur = conn.execute("SELECT COUNT(*) as c FROM search_monitors")
+    if cur.fetchone()["c"] == 0:
+        now = _utc_now()
+        defaults = [
+            ("Raio-X e Diagnóstico por Imagem (Brasil)", "Raio X", 6525, None, "", "", "recebendo_proposta", "todas", "material", now),
+            ("Equipamentos Médico-Cirúrgicos (Classe 6515)", "", 6515, None, "", "6", "recebendo_proposta", "todas", "material", now),
+            ("Engenharia Clínica e Manutenção Hospitalar", "Manutenção equipamento hospitalar", 8715, None, "", "", "recebendo_proposta", "todas", "servico", now),
+            ("Serviços de Telerradiologia e Exames de Imagem", "Telerradiologia", 9311, None, "", "", "recebendo_proposta", "todas", "servico", now),
+        ]
+        conn.executemany(
+            """
+            INSERT INTO search_monitors
+            (nome, query_text, codigo_classe, codigo_pdm, uf, modalidade, status_filtro, fonte, tipo_objeto, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            defaults,
+        )
+    conn.commit()
 
 
 # --- Cache CATMAT ---

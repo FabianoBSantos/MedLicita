@@ -3,7 +3,8 @@ import os
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = Path(os.getenv("MEDLICITA_DATA_DIR", str(BASE_DIR / "data")))
+_default_data_dir = "/tmp/medlicita_data" if os.getenv("VERCEL") else str(BASE_DIR / "data")
+DATA_DIR = Path(os.getenv("MEDLICITA_DATA_DIR", _default_data_dir))
 DB_PATH = DATA_DIR / "medlicita.db"
 
 # Endpoints oficiais das APIs governamentais brasileiras
