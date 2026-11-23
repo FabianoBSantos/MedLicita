@@ -196,20 +196,34 @@ class PNCPClient:
         return (data if isinstance(data, dict) else None), err
 
     async def consultar_itens_compra(
-        self, cnpj: str, ano: int, sequencial: int, pagina: int = 1, tamanho_pagina: int = 100
+        self,
+        cnpj: str,
+        ano: int,
+        sequencial: int,
+        pagina: int = 1,
+        tamanho_pagina: int = 100,
+        max_paginas: int = 5,
     ) -> tuple[list[dict[str, Any]], Optional[str]]:
         cnpj_clean = "".join(ch for ch in str(cnpj) if ch.isdigit())
         url = f"{PNCP_INTEGRACAO_BASE}/orgaos/{cnpj_clean}/compras/{ano}/{sequencial}/itens"
-        data, err = await self._get_json(
-            url, params={"pagina": pagina, "tamanhoPagina": tamanho_pagina}
-        )
-        if err or data is None:
-            return [], err
-        if isinstance(data, list):
-            return data, None
-        if isinstance(data, dict):
-            return data.get("data") or data.get("items") or [], None
-        return [], None
+        all_items: list[dict[str, Any]] = []
+        last_err: Optional[str] = None
+
+        for page in range(pagina, pagina + max_paginas):
+            data, err = await self._get_json(
+                url, params={"pagina": page, "tamanhoPagina": tamanho_pagina}
+            )
+            if err or data is None:
+                last_err = err
+                break
+            batch = data if isinstance(data, list) else (data.get("data") or data.get("items") or []) if isinstance(data, dict) else []
+            if not batch:
+                break
+            all_items.extend(batch)
+            if len(batch) < tamanho_pagina:
+                break
+
+        return all_items, (last_err if not all_items else None)
 
     async def consultar_arquivos_compra(
         self, cnpj: str, ano: int, sequencial: int

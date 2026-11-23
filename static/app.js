@@ -25,6 +25,7 @@ const state = {
   selectedClassCode: null,
   pipeline: [],
   monitors: [],
+  detailContext: null,
 };
 
 function normStr(s) {
@@ -161,10 +162,20 @@ function switchView(viewName) {
       "Funil de Prospecção (CRM) & Monitores Salvos",
       "Gerencie oportunidades selecionadas e execute alertas recorrentes de materiais e serviços",
     ],
+    detail: [
+      "Itens & Editais da Contratação",
+      "Visualização em página inteira com filtro de texto nos itens, subtotais e anexos oficiais do PNCP",
+    ],
   };
   const [title, sub] = headers[viewName] || headers.radar;
   $("pageTitle").textContent = title;
   $("pageSubtitle").textContent = sub;
+
+  if (viewName === "detail") {
+    document.querySelectorAll(".nav-item").forEach((b) => {
+      b.classList.toggle("active", b.dataset.view === "radar");
+    });
+  }
 
   if (viewName === "pipeline") {
     loadPipeline();
@@ -563,8 +574,14 @@ function bindEvents() {
     runPriceBenchmark();
   });
 
-  $("btnCloseDrawer").addEventListener("click", closeDrawer);
-  $("drawerBackdrop").addEventListener("click", closeDrawer);
+  $("btnBackToRadar").addEventListener("click", () => {
+    switchView("radar");
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && $("view-detail")?.classList.contains("active")) {
+      switchView("radar");
+    }
+  });
 }
 
 function applyPreset(key) {
@@ -1267,19 +1284,45 @@ function renderCards(list, totalLoaded) {
   bindRowActions(container, list);
 }
 
-// --- Detail Drawer (Itens + Editais PNCP) ---
+// --- Full-Page Opportunity Detail View (Itens + Editais PNCP + Filtro "Contém Texto") ---
+
+function highlightMultiTokens(text, query) {
+  let safe = escapeHtml(text || "");
+  const tokens = (query || "")
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t.length >= 2);
+  if (!tokens.length) return safe;
+  try {
+    const pattern = tokens
+      .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join("|");
+    return safe.replace(new RegExp(`(${pattern})`, "gi"), "<mark>$1</mark>");
+  } catch {
+    return safe;
+  }
+}
 
 async function openOpportunityDrawer(opp) {
-  $("drawerBackdrop").classList.remove("hidden");
-  $("detailDrawer").classList.remove("hidden");
-  $("drawerControlId").textContent = `${opp.tipo_objeto || "Material"} · ${opp.numero_controle_pncp || opp.id}`;
-  $("drawerTitle").textContent = opp.orgao_nome;
-  $("drawerBody").innerHTML = `
-    <div class="drawer-section">
-      <h4>Objeto da Contratação</h4>
+  switchView("detail");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+
+  $("detailTopActions").innerHTML = `
+    ${opp.url_pncp ? `<a href="${escapeHtml(opp.url_pncp)}" target="_blank" rel="noopener" class="btn-primary-sm" style="text-decoration:none;">Abrir Edital no PNCP ↗</a>` : ""}
+    <button type="button" class="btn-outline-sm" id="detailSaveBtn">+ Salvar no Funil</button>
+  `;
+  $("detailSaveBtn")?.addEventListener("click", () => saveToPipeline(opp, $("detailSaveBtn")));
+
+  $("detailPageContent").innerHTML = `
+    <div class="card detail-summary-card">
+      <div class="detail-eyebrow mono">${escapeHtml(opp.tipo_objeto || "Material")} · ${escapeHtml(opp.numero_controle_pncp || opp.id)}</div>
+      <h2 class="detail-org-title">${escapeHtml(opp.orgao_nome)}</h2>
       <p style="font-size:13.5px;color:var(--slate-700);">${escapeHtml(opp.objeto)}</p>
     </div>
-    <div class="empty-state"><span class="loading-spinner"></span><div style="margin-top:8px;">Carregando itens e editais oficiais no PNCP...</div></div>
+    <div class="card empty-state">
+      <span class="loading-spinner"></span>
+      <div style="margin-top:10px;">Carregando todos os itens e editais oficiais no PNCP...</div>
+    </div>
   `;
 
   let details = null;
@@ -1299,90 +1342,293 @@ async function openOpportunityDrawer(opp) {
     : (opp.itens_destaque || []).map((i) => ({
         numeroItem: i.numero,
         descricao: i.descricao,
+        informacaoComplementar: "",
         quantidade: i.quantidade,
         unidadeMedida: i.unidade,
         valorUnitarioEstimado: i.valor_unitario,
         valorTotal: i.valor_total,
         codigoCatmat: i.codigo_catmat,
+        situacaoCompraItemNome: "",
       }));
   const arquivos = details?.arquivos || [];
 
-  $("drawerBody").innerHTML = `
-    <div class="drawer-section">
-      <h4>Resumo da Oportunidade</h4>
-      <div style="margin-bottom:8px;">${tipoObjetoBadge(opp)}</div>
-      <div class="opp-meta-line">
-        <span><strong>Modalidade:</strong> ${escapeHtml(opp.modalidade)}</span>
-        <span><strong>Local:</strong> ${escapeHtml(opp.municipio || "N/I")} / ${escapeHtml(opp.uf || "—")}</span>
-        <span><strong>Valor Estimado:</strong> <span class="mono">${fmtBRL(opp.valor_estimado)}</span></span>
-        <span><strong>Encerramento:</strong> ${fmtDate(opp.data_encerramento)}</span>
+  const totalCalculado =
+    Number(opp.valor_estimado || 0) ||
+    itens.reduce((acc, it) => acc + Number(it.valorTotal || 0), 0);
+
+  state.detailContext = {
+    opp,
+    itens,
+    arquivos,
+    isSrvOpp,
+    filters: {
+      contains: "",
+      exclude: "",
+      situacao: "",
+      sort: "num_asc",
+    },
+  };
+
+  const situacoes = getDistinctCounts(itens, (it) => it.situacaoCompraItemNome || "");
+
+  $("detailTopActions").innerHTML = `
+    <button type="button" class="btn-outline-sm" id="detailExportItemsCsv">Exportar Itens Filtrados (CSV)</button>
+    <button type="button" class="btn-outline-sm" id="detailSaveBtn">+ Salvar no Funil</button>
+    ${opp.url_pncp ? `<a href="${escapeHtml(opp.url_pncp)}" target="_blank" rel="noopener" class="btn-primary-sm" style="text-decoration:none;">Abrir Edital no PNCP ↗</a>` : ""}
+  `;
+  $("detailSaveBtn")?.addEventListener("click", () => saveToPipeline(opp, $("detailSaveBtn")));
+  $("detailExportItemsCsv")?.addEventListener("click", exportFilteredDetailItemsCsv);
+
+  $("detailPageContent").innerHTML = `
+    <div class="card detail-summary-card">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+        <div>
+          <div class="detail-eyebrow mono">${escapeHtml(opp.numero_controle_pncp || opp.id)}</div>
+          <h2 class="detail-org-title">${escapeHtml(opp.orgao_nome)}</h2>
+        </div>
+        <div class="opp-badges">
+          ${tipoObjetoBadge(opp)}
+          ${urgencyBadge(opp)}
+          <span class="badge badge-fonte">${escapeHtml(opp.fonte)}</span>
+        </div>
       </div>
-      <p style="font-size:13.5px;color:var(--slate-700);margin-top:6px;">${escapeHtml(opp.objeto)}</p>
-      <div style="display:flex;gap:8px;margin-top:12px;">
-        ${opp.url_pncp ? `<a href="${escapeHtml(opp.url_pncp)}" target="_blank" rel="noopener" class="btn-primary-sm" style="text-decoration:none;">Abrir Edital no PNCP ↗</a>` : ""}
-        <button type="button" class="btn-outline-sm" id="drawerSaveBtn">+ Salvar no Funil</button>
+
+      <div class="detail-meta-grid">
+        <div class="detail-meta-item">
+          <span class="detail-meta-label">Local</span>
+          <span class="detail-meta-val">${escapeHtml(opp.municipio || "N/I")}${opp.uf ? " / " + escapeHtml(opp.uf) : ""}</span>
+        </div>
+        <div class="detail-meta-item">
+          <span class="detail-meta-label">Modalidade</span>
+          <span class="detail-meta-val">${escapeHtml(opp.modalidade)}</span>
+        </div>
+        <div class="detail-meta-item">
+          <span class="detail-meta-label">Encerramento</span>
+          <span class="detail-meta-val mono">${fmtDate(opp.data_encerramento)}</span>
+        </div>
+        <div class="detail-meta-item">
+          <span class="detail-meta-label">Valor Estimado</span>
+          <span class="detail-meta-val mono accent-teal">${fmtBRL(totalCalculado)}</span>
+        </div>
       </div>
+
+      <p style="font-size:13.5px;color:var(--slate-700);line-height:1.55;"><strong>Objeto:</strong> ${escapeHtml(opp.objeto)}</p>
     </div>
 
-    <div class="drawer-section">
-      <h4>Arquivos & Editais (${arquivos.length})</h4>
+    <div class="card" style="margin-bottom:14px;">
+      <div class="card-header-sm">
+        <h3>Editais & Documentos Anexos (${arquivos.length})</h3>
+        <span class="muted-xs">Download direto do PNCP</span>
+      </div>
       ${
         arquivos.length
-          ? arquivos
+          ? `<div class="detail-files-grid">${arquivos
               .map(
                 (a) => `
           <a class="file-link-card" href="${escapeHtml(a.url)}" target="_blank" rel="noopener">
             <div>
-              <div style="font-size:13px;font-weight:600;">${escapeHtml(a.titulo)}</div>
+              <div style="font-size:12.5px;font-weight:600;">${escapeHtml(a.titulo)}</div>
               <div class="muted-xs">${escapeHtml(a.tipoDocumentoNome)} · ${fmtDate(a.dataPublicacaoPncp)}</div>
             </div>
             <span class="pill-soft">Baixar ↗</span>
           </a>`
               )
-              .join("")
+              .join("")}</div>`
           : `<div class="muted-xs">Nenhum anexo retornado diretamente pela API. Use o botão "Abrir Edital no PNCP" acima.</div>`
       }
     </div>
 
-    <div class="drawer-section">
-      <h4>Itens da Contratação (${itens.length})</h4>
-      ${
-        itens.length
-          ? `<div class="items-mini-list">${itens
-              .map(
-                (it) => `
-            <div class="item-mini-row" style="flex-direction:column;align-items:stretch;">
-              <div style="display:flex;justify-content:space-between;gap:8px;">
-                <strong>Item #${escapeHtml(it.numeroItem)} ${
-                  it.codigoCatmat
-                    ? `<span class="pill-soft mono">${isSrvOpp ? "CATSER" : "CATMAT"} ${escapeHtml(it.codigoCatmat)}</span>`
-                    : ""
-                }</strong>
-                <span class="mono" style="font-weight:700;color:var(--teal-700);">${fmtBRL(it.valorTotal)}</span>
-              </div>
-              <div style="color:var(--slate-700);font-size:12.5px;">${escapeHtml(it.descricao)}</div>
-              <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--slate-500);">
-                <span class="mono">Qtd: ${escapeHtml(it.quantidade)} ${escapeHtml(it.unidadeMedida || "UN")} · Unit.: ${fmtBRL(it.valorUnitarioEstimado)}</span>
-                ${
-                  it.codigoCatmat
-                    ? `<button type="button" class="btn-outline-sm" data-price-code="${escapeHtml(it.codigoCatmat)}" data-price-type="${isSrvOpp ? "servico" : "material"}">Consultar Preços</button>`
-                    : ""
-                }
-              </div>
-            </div>`
-              )
-              .join("")}</div>`
-          : `<div class="muted-xs">Itens detalhados indisponíveis para esta contratação no momento.</div>`
-      }
+    <div class="card">
+      <div class="card-header-sm">
+        <div>
+          <h3>Itens da Contratação (${itens.length} carregados)</h3>
+          <p class="muted-xs">Use o filtro "Contém texto" abaixo para localizar rapidamente equipamentos, insumos ou serviços específicos dentro desta licitação</p>
+        </div>
+      </div>
+
+      <div class="detail-items-toolbar">
+        <div class="rf-field">
+          <label for="itemFilterContains">Contém texto nos itens</label>
+          <input
+            type="text"
+            id="itemFilterContains"
+            placeholder='Ex: "raio x", "cateter", "seringa 10ml", "monitor", código CATMAT/CATSER...'
+            autocomplete="off"
+          />
+        </div>
+        <div class="rf-field">
+          <label for="itemFilterExclude">Não contém (excluir)</label>
+          <input
+            type="text"
+            id="itemFilterExclude"
+            placeholder='Ex: "descartavel", "veterinario"...'
+            autocomplete="off"
+          />
+        </div>
+        <div class="rf-field">
+          <label for="itemFilterSituacao">Situação</label>
+          <select id="itemFilterSituacao">
+            <option value="">Todas</option>
+            ${situacoes.map(([s, c]) => `<option value="${escapeHtml(s)}">${escapeHtml(s)} (${c})</option>`).join("")}
+          </select>
+        </div>
+        <div class="rf-field">
+          <label for="itemFilterSort">Ordenar itens</label>
+          <select id="itemFilterSort">
+            <option value="num_asc">Nº do Item (1 → N)</option>
+            <option value="total_desc">Maior Valor Total</option>
+            <option value="unit_desc">Maior Valor Unitário</option>
+            <option value="qtd_desc">Maior Quantidade</option>
+            <option value="desc_asc">Descrição (A → Z)</option>
+          </select>
+        </div>
+        <div class="rf-actions">
+          <button type="button" class="btn-outline-sm" id="btnResetItemFilters">Limpar</button>
+        </div>
+      </div>
+
+      <div class="detail-items-stats">
+        <span id="detailItemsCount" style="font-weight:600;color:var(--slate-700);"></span>
+        <span id="detailItemsSubtotal" class="detail-items-subtotal mono"></span>
+      </div>
+
+      <div class="data-table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th style="width:68px;">Item</th>
+              <th style="width:125px;">${isSrvOpp ? "CATSER" : "CATMAT"}</th>
+              <th>Descrição & Especificação</th>
+              <th style="width:120px;">Qtd / Unid.</th>
+              <th style="width:130px;">Valor Unit.</th>
+              <th style="width:140px;">Valor Total</th>
+              <th style="width:125px;">Ação</th>
+            </tr>
+          </thead>
+          <tbody id="detailItemsTbody"></tbody>
+        </table>
+      </div>
     </div>
   `;
 
-  $("drawerSaveBtn").addEventListener("click", () => saveToPipeline(opp));
-  $("drawerBody").querySelectorAll("[data-price-code]").forEach((btn) => {
+  $("itemFilterContains").addEventListener("input", (e) => {
+    state.detailContext.filters.contains = e.target.value;
+    renderDetailItemsBody();
+  });
+  $("itemFilterExclude").addEventListener("input", (e) => {
+    state.detailContext.filters.exclude = e.target.value;
+    renderDetailItemsBody();
+  });
+  $("itemFilterSituacao").addEventListener("change", (e) => {
+    state.detailContext.filters.situacao = e.target.value;
+    renderDetailItemsBody();
+  });
+  $("itemFilterSort").addEventListener("change", (e) => {
+    state.detailContext.filters.sort = e.target.value;
+    renderDetailItemsBody();
+  });
+  $("btnResetItemFilters").addEventListener("click", () => {
+    state.detailContext.filters = { contains: "", exclude: "", situacao: "", sort: "num_asc" };
+    $("itemFilterContains").value = "";
+    $("itemFilterExclude").value = "";
+    $("itemFilterSituacao").value = "";
+    $("itemFilterSort").value = "num_asc";
+    renderDetailItemsBody();
+  });
+
+  renderDetailItemsBody();
+}
+
+function getFilteredDetailItems() {
+  const ctx = state.detailContext;
+  if (!ctx) return [];
+  const { contains, exclude, situacao, sort } = ctx.filters;
+  const incTokens = normStr(contains).split(/\s+/).filter(Boolean);
+  const excTokens = normStr(exclude).split(/\s+/).filter(Boolean);
+
+  let rows = ctx.itens.filter((it) => {
+    if (situacao && (it.situacaoCompraItemNome || "") !== situacao) return false;
+    const blob = normStr(
+      `${it.numeroItem} ${it.codigoCatmat || ""} ${it.descricao || ""} ${it.informacaoComplementar || ""} ${it.unidadeMedida || ""} ${it.situacaoCompraItemNome || ""}`
+    );
+    if (incTokens.length && !incTokens.every((t) => blob.includes(t))) return false;
+    if (excTokens.length && excTokens.some((t) => blob.includes(t))) return false;
+    return true;
+  });
+
+  rows = [...rows];
+  if (sort === "total_desc") rows.sort((a, b) => Number(b.valorTotal || 0) - Number(a.valorTotal || 0));
+  else if (sort === "unit_desc") rows.sort((a, b) => Number(b.valorUnitarioEstimado || 0) - Number(a.valorUnitarioEstimado || 0));
+  else if (sort === "qtd_desc") rows.sort((a, b) => Number(b.quantidade || 0) - Number(a.quantidade || 0));
+  else if (sort === "desc_asc") rows.sort((a, b) => (a.descricao || "").localeCompare(b.descricao || ""));
+  else rows.sort((a, b) => Number(a.numeroItem || 0) - Number(b.numeroItem || 0));
+
+  return rows;
+}
+
+function renderDetailItemsBody() {
+  const ctx = state.detailContext;
+  if (!ctx) return;
+  const filtered = getFilteredDetailItems();
+  const totalCount = ctx.itens.length;
+  const subtotal = filtered.reduce((acc, it) => acc + Number(it.valorTotal || 0), 0);
+  const query = ctx.filters.contains;
+
+  $("detailItemsCount").textContent =
+    filtered.length === totalCount
+      ? `Exibindo todos os ${totalCount} item(ns) da contratação`
+      : `Exibindo ${filtered.length} de ${totalCount} item(ns) (filtrados)`;
+  $("detailItemsSubtotal").textContent = `Subtotal dos itens exibidos: ${fmtBRL(subtotal)}`;
+
+  const tbody = $("detailItemsTbody");
+  if (!filtered.length) {
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-state">${
+      totalCount
+        ? "Nenhum item contém o texto informado. Ajuste ou limpe o filtro acima."
+        : "Itens detalhados indisponíveis para esta contratação no momento."
+    }</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = filtered
+    .map(
+      (it) => `
+    <tr>
+      <td class="mono"><strong>#${escapeHtml(it.numeroItem)}</strong></td>
+      <td class="mono">
+        ${
+          it.codigoCatmat
+            ? `<span class="pill-soft">${ctx.isSrvOpp ? "CATSER" : "CATMAT"} ${escapeHtml(it.codigoCatmat)}</span>`
+            : `<span class="muted-xs">—</span>`
+        }
+        ${it.situacaoCompraItemNome ? `<div class="muted-xs" style="margin-top:4px;">${escapeHtml(it.situacaoCompraItemNome)}</div>` : ""}
+      </td>
+      <td class="item-desc-cell">
+        <div>${highlightMultiTokens(it.descricao || "Sem descrição", query)}</div>
+        ${
+          it.informacaoComplementar
+            ? `<div class="item-comp-text">${highlightMultiTokens(it.informacaoComplementar, query)}</div>`
+            : ""
+        }
+      </td>
+      <td class="mono">${escapeHtml(it.quantidade)} ${escapeHtml(it.unidadeMedida || "UN")}</td>
+      <td class="mono">${fmtBRL(it.valorUnitarioEstimado)}</td>
+      <td class="mono"><strong style="color:var(--teal-700);">${fmtBRL(it.valorTotal)}</strong></td>
+      <td>
+        ${
+          it.codigoCatmat
+            ? `<button type="button" class="btn-outline-sm" data-price-code="${escapeHtml(it.codigoCatmat)}" data-price-type="${ctx.isSrvOpp ? "servico" : "material"}">Ver Preços</button>`
+            : `<span class="muted-xs">—</span>`
+        }
+      </td>
+    </tr>`
+    )
+    .join("");
+
+  tbody.querySelectorAll("[data-price-code]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const code = btn.dataset.priceCode;
       const pType = btn.dataset.priceType || "material";
-      closeDrawer();
       switchView("prices");
       setPriceCatalogType(pType);
       $("inputPriceCatmat").value = code;
@@ -1391,9 +1637,35 @@ async function openOpportunityDrawer(opp) {
   });
 }
 
-function closeDrawer() {
-  $("drawerBackdrop").classList.add("hidden");
-  $("detailDrawer").classList.add("hidden");
+function exportFilteredDetailItemsCsv() {
+  const ctx = state.detailContext;
+  if (!ctx) return;
+  const rows = getFilteredDetailItems();
+  const sep = ";";
+  const esc = (v) => `"${String(v ?? "").replaceAll('"', '""').replace(/\r?\n/g, " ")}"`;
+  const header = ["Item", "Codigo_Catalogo", "Descricao", "Info_Complementar", "Quantidade", "Unidade", "Valor_Unitario", "Valor_Total", "Situacao"].join(sep);
+  const body = rows.map((it) =>
+    [
+      it.numeroItem,
+      it.codigoCatmat || "",
+      esc(it.descricao),
+      esc(it.informacaoComplementar),
+      it.quantidade,
+      esc(it.unidadeMedida),
+      Number(it.valorUnitarioEstimado || 0).toFixed(2),
+      Number(it.valorTotal || 0).toFixed(2),
+      esc(it.situacaoCompraItemNome),
+    ].join(sep)
+  );
+  const csv = "\uFEFF" + [header, ...body].join("\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `itens_${(ctx.opp.numero_controle_pncp || "licitacao").replace(/[^a-zA-Z0-9_-]/g, "_")}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast(`${rows.length} item(ns) exportado(s) para CSV!`);
 }
 
 // --- CATMAT & CATSER Explorer ---

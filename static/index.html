@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=3" />
+  <link rel="stylesheet" href="/static/styles.css?v=4" />
 </head>
 <body>
   <div class="app-shell">
@@ -474,25 +474,24 @@
           <div class="pipeline-board" id="pipelineBoard"></div>
         </div>
       </section>
+
+      <!-- VIEW 5: PÁGINA INTEIRA DE ITENS & EDITAIS DA CONTRATAÇÃO -->
+      <section class="view-section" id="view-detail">
+        <div class="detail-top-actions">
+          <button type="button" class="btn-secondary-sm" id="btnBackToRadar">
+            ← Voltar aos Resultados
+          </button>
+          <div class="detail-top-right" id="detailTopActions"></div>
+        </div>
+
+        <div id="detailPageContent"></div>
+      </section>
     </main>
   </div>
-
-  <!-- Slide-over Detail Drawer -->
-  <div class="drawer-backdrop hidden" id="drawerBackdrop"></div>
-  <aside class="detail-drawer hidden" id="detailDrawer" aria-label="Detalhes da Licitação">
-    <div class="drawer-header">
-      <div>
-        <div class="drawer-eyebrow mono" id="drawerControlId">—</div>
-        <h2 id="drawerTitle">Detalhes da Contratação</h2>
-      </div>
-      <button type="button" class="btn-icon-close" id="btnCloseDrawer" aria-label="Fechar">&times;</button>
-    </div>
-    <div class="drawer-body" id="drawerBody"></div>
-  </aside>
 
   <!-- Toast Notification -->
   <div class="toast hidden" id="toast"></div>
 
-  <script src="/static/app.js?v=3"></script>
+  <script src="/static/app.js?v=4"></script>
 </body>
 </html>
