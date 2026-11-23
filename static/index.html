@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MedLicita — Radar de Licitações Médico-Hospitalares (PNCP & Compras.gov.br)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css?v=3" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2v20M2 12h20" opacity="0.25"/>
+            <rect x="3" y="3" width="18" height="18" rx="4"/>
+            <path d="M12 7v10M7 12h10"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">MedLicita</div>
+          <div class="brand-sub">PNCP + Compras.gov.br</div>
+        </div>
+      </div>
+
+      <nav class="nav-menu" aria-label="Navegação Principal">
+        <button class="nav-item active" data-view="radar">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <span>Radar de Licitações</span>
+        </button>
+        <button class="nav-item" data-view="catmat">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="19" cy="18" r="2"/></svg>
+          <span>Catálogo CATMAT / CATSER</span>
+        </button>
+        <button class="nav-item" data-view="prices">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+          <span>Inteligência de Preços</span>
+        </button>
+        <button class="nav-item" data-view="pipeline">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+          <span>Funil & Monitores</span>
+          <span class="nav-badge" id="pipelineBadge">0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-section">
+        <div class="sidebar-label">Status das APIs Gov.br</div>
+        <div class="api-status-box" id="apiStatusBox">
+          <div class="status-row">
+            <span class="status-dot" id="dotPncp"></span>
+            <span class="status-name">PNCP API</span>
+            <span class="status-text" id="txtPncp">Verificando...</span>
+          </div>
+          <div class="status-row">
+            <span class="status-dot" id="dotCompras"></span>
+            <span class="status-name">Compras.gov.br</span>
+            <span class="status-text" id="txtCompras">Verificando...</span>
+          </div>
+          <button class="btn-ghost-sm" id="btnCheckHealth" type="button">Testar Conexão</button>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <a href="/docs" target="_blank" rel="noopener" class="docs-link">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          Documentação REST (Swagger)
+        </a>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <!-- Top Header -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="pageTitle">Radar de Licitações Médico-Hospitalares</h1>
+          <p id="pageSubtitle">Prospecção integrada em tempo real no PNCP e Dados Abertos Compras.gov.br por Texto PDM ou Classe CATMAT</p>
+        </div>
+        <div class="topbar-right">
+          <label class="mode-switch" title="Alterne entre consultas ao vivo nas APIs do governo e base demonstrativa local">
+            <input type="checkbox" id="toggleDemoMode" />
+            <span class="switch-slider"></span>
+            <span class="switch-label" id="modeLabel">Modo Ao Vivo (Gov.br)</span>
+          </label>
+        </div>
+      </header>
+
+      <!-- VIEW 1: RADAR DE LICITAÇÕES -->
+      <section class="view-section active" id="view-radar">
+        <!-- Search Panel -->
+        <div class="card search-card">
+          <form id="radarSearchForm">
+            <!-- Tipo de Contratação: Todos / Materiais / Serviços -->
+            <div class="scope-bar">
+              <span class="scope-label">Tipo de Oportunidade:</span>
+              <div class="segmented-control" id="tipoObjetoControl" role="tablist" aria-label="Tipo de Oportunidade">
+                <button type="button" class="seg-btn active" data-tipo="todos">Todos (Materiais + Serviços)</button>
+                <button type="button" class="seg-btn" data-tipo="material">Materiais (CATMAT)</button>
+                <button type="button" class="seg-btn" data-tipo="servico">Serviços (CATSER)</button>
+              </div>
+            </div>
+
+            <div class="search-primary-grid">
+              <div class="field-group field-grow">
+                <label for="inputQuery" id="labelQuery">Busca por Texto / PDM, Serviço ou Palavra-Chave</label>
+                <div class="input-with-icon">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                  <input
+                    type="text"
+                    id="inputQuery"
+                    placeholder='Ex: "Raio X", "Monitor Multiparâmetro", "Engenharia Clínica", "Telerradiologia"...'
+                    autocomplete="off"
+                    list="pdmSuggestions"
+                  />
+                  <datalist id="pdmSuggestions"></datalist>
+                </div>
+              </div>
+
+              <div class="field-group field-classe">
+                <label for="selectClasse" id="labelClasse">Classe CATMAT / CATSER (Saúde)</label>
+                <select id="selectClasse">
+                  <option value="">Todas as classes</option>
+                </select>
+              </div>
+
+              <div class="field-group field-code">
+                <label for="inputClasseCustom" id="labelCodes">Código Classe / PDM</label>
+                <div class="dual-code-inputs">
+                  <input type="number" id="inputClasseCustom" placeholder="Classe (6515 / 8715)" title="Digite qualquer código de Classe CATMAT ou CATSER" />
+                  <input type="number" id="inputPdmCode" placeholder="PDM (17850)" title="Código numérico do PDM no CATMAT" />
+                </div>
+              </div>
+
+              <div class="field-actions">
+                <button type="submit" class="btn-primary" id="btnSearch">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                  Prospectar
+                </button>
+              </div>
+            </div>
+
+            <!-- Quick Presets (dinâmicos conforme Materiais / Serviços) -->
+            <div class="quick-presets" id="radarPresetsBar"></div>
+
+            <!-- Secondary Filters -->
+            <div class="filters-row">
+              <div class="filter-mini">
+                <label for="filterFonte">Fonte de Dados</label>
+                <select id="filterFonte">
+                  <option value="todas">PNCP + Compras.gov.br</option>
+                  <option value="pncp">Somente PNCP</option>
+                  <option value="compras_gov">Somente Compras.gov.br (14.133)</option>
+                </select>
+              </div>
+              <div class="filter-mini">
+                <label for="filterStatus">Situação</label>
+                <select id="filterStatus">
+                  <option value="recebendo_proposta">Recebendo Propostas</option>
+                  <option value="todos">Todas as Situações</option>
+                  <option value="encerradas">Encerradas</option>
+                </select>
+              </div>
+              <div class="filter-mini">
+                <label for="filterUf">UF</label>
+                <select id="filterUf">
+                  <option value="">Brasil (Todas)</option>
+                </select>
+              </div>
+              <div class="filter-mini">
+                <label for="filterModalidade">Modalidade</label>
+                <select id="filterModalidade">
+                  <option value="">Todas</option>
+                </select>
+              </div>
+              <div class="filter-mini">
+                <label for="filterCatmat">CATMAT / CATSER</label>
+                <input type="number" id="filterCatmat" placeholder="Ex: 456468 / 5703" />
+              </div>
+              <div class="filter-mini">
+                <label for="filterValMin">Valor Mín. (R$)</label>
+                <input type="number" id="filterValMin" placeholder="0" step="1000" />
+              </div>
+              <div class="filter-mini">
+                <label for="filterValMax">Valor Máx. (R$)</label>
+                <input type="number" id="filterValMax" placeholder="Sem limite" step="10000" />
+              </div>
+            </div>
+
+            <div class="search-footer-bar">
+              <div class="search-footer-left">
+                <button type="button" class="btn-secondary-sm" id="btnSaveMonitor">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                  Salvar Busca como Monitor
+                </button>
+                <button type="button" class="btn-ghost-sm" id="btnClearFilters">Limpar Filtros</button>
+              </div>
+              <div class="search-footer-right">
+                <button type="button" class="btn-outline-sm" id="btnExportExcel">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  Exportar Excel (.xlsx)
+                </button>
+                <button type="button" class="btn-outline-sm" id="btnExportCsv">CSV</button>
+              </div>
+            </div>
+          </form>
+        </div>
+
+        <!-- Diagnostic / Notice Banner -->
+        <div class="notice-banner hidden" id="noticeBanner"></div>
+
+        <!-- KPI Strip -->
+        <div class="kpi-grid" id="kpiGrid">
+          <div class="kpi-card">
+            <div class="kpi-label">Oportunidades Encontradas</div>
+            <div class="kpi-value mono" id="kpiTotal">—</div>
+            <div class="kpi-meta" id="kpiModeMeta">Aguardando consulta</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Volume Global Estimado</div>
+            <div class="kpi-value mono accent-teal" id="kpiValor">—</div>
+            <div class="kpi-meta">Soma dos processos com valor divulgado</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Prazo Crítico (≤ 7 dias)</div>
+            <div class="kpi-value mono accent-amber" id="kpiUrgentes">—</div>
+            <div class="kpi-meta">Prioridade imediata de análise</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Órgãos / Hospitais Únicos</div>
+            <div class="kpi-value mono accent-blue" id="kpiOrgaos">—</div>
+            <div class="kpi-meta">Entidades compradoras distintas</div>
+          </div>
+        </div>
+
+        <!-- Analytics Row -->
+        <div class="analytics-grid" id="analyticsGrid">
+          <div class="card chart-card">
+            <div class="card-header-sm">
+              <h3>Distribuição por UF</h3>
+              <span class="muted-xs">Quantidade e valor estimado</span>
+            </div>
+            <div class="bar-chart" id="chartUf"></div>
+          </div>
+          <div class="card chart-card">
+            <div class="card-header-sm">
+              <h3>Modalidades & Diagnóstico das APIs</h3>
+              <span class="muted-xs">Rastreabilidade em tempo real</span>
+            </div>
+            <div class="modality-list" id="chartModalidade"></div>
+            <div class="diagnostics-box" id="diagnosticsBox"></div>
+          </div>
+        </div>
+
+        <!-- Results Header -->
+        <div class="results-toolbar">
+          <div class="results-count" id="resultsCount">Nenhuma consulta executada ainda.</div>
+          <div class="results-toolbar-right">
+            <div class="sort-inline">
+              <label for="localSort" class="muted-xs" style="font-weight:600;">Ordenar:</label>
+              <select id="localSort" class="select-compact">
+                <option value="default">Padrão (Urgência + Score)</option>
+                <option value="score_desc">Maior Score</option>
+                <option value="encerramento_asc">Encerramento (Mais próximo)</option>
+                <option value="valor_desc">Valor Estimado (Maior → Menor)</option>
+                <option value="valor_asc">Valor Estimado (Menor → Maior)</option>
+                <option value="orgao_asc">Órgão (A → Z)</option>
+                <option value="uf_asc">UF (A → Z)</option>
+              </select>
+            </div>
+            <div class="view-toggle">
+              <button type="button" class="toggle-btn active" data-layout="cards">Cards</button>
+              <button type="button" class="toggle-btn" data-layout="table">Tabela</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Instant Client-Side Filter Bar (Cards & Tabela) -->
+        <div class="card results-filter-bar hidden" id="resultsFilterBar">
+          <div class="rf-grid">
+            <div class="rf-field rf-search">
+              <label for="rfText">Filtrar nos resultados</label>
+              <input type="text" id="rfText" placeholder="Órgão, cidade, objeto, PNCP, PDM..." />
+            </div>
+            <div class="rf-field">
+              <label for="rfTipo">Tipo</label>
+              <select id="rfTipo">
+                <option value="">Todos</option>
+                <option value="material">Material</option>
+                <option value="servico">Serviço</option>
+              </select>
+            </div>
+            <div class="rf-field">
+              <label for="rfUf">UF</label>
+              <select id="rfUf">
+                <option value="">Todas</option>
+              </select>
+            </div>
+            <div class="rf-field">
+              <label for="rfModalidade">Modalidade</label>
+              <select id="rfModalidade">
+                <option value="">Todas</option>
+              </select>
+            </div>
+            <div class="rf-field">
+              <label for="rfFonte">Fonte</label>
+              <select id="rfFonte">
+                <option value="">Todas</option>
+              </select>
+            </div>
+            <div class="rf-field">
+              <label for="rfUrgencia">Prazo / Urgência</label>
+              <select id="rfUrgencia">
+                <option value="">Todos</option>
+                <option value="critica">Crítico (≤ 3 dias)</option>
+                <option value="atencao">Atenção (≤ 7 dias)</option>
+                <option value="aberta">Aberta</option>
+                <option value="encerrada">Encerrada</option>
+              </select>
+            </div>
+            <div class="rf-field">
+              <label for="rfValor">Valor Estimado</label>
+              <select id="rfValor">
+                <option value="">Todos</option>
+                <option value="com_valor">Com valor divulgado</option>
+                <option value="sob_consulta">Sob consulta (R$ 0)</option>
+                <option value="100k">≥ R$ 100 mil</option>
+                <option value="500k">≥ R$ 500 mil</option>
+                <option value="1m">≥ R$ 1 milhão</option>
+              </select>
+            </div>
+            <div class="rf-actions">
+              <button type="button" class="btn-outline-sm hidden" id="btnResetLocalFilters">Limpar filtros</button>
+            </div>
+          </div>
+          <div class="rf-active-chips hidden" id="rfActiveChips"></div>
+        </div>
+
+        <!-- Results Container -->
+        <div id="resultsContainer" class="results-cards"></div>
+      </section>
+
+      <!-- VIEW 2: EXPLORADOR CATMAT & CATSER -->
+      <section class="view-section" id="view-catmat">
+        <div class="scope-bar" style="margin-bottom: 14px;">
+          <span class="scope-label">Catálogo Oficial Compras.gov.br:</span>
+          <div class="segmented-control" id="catalogModeControl">
+            <button type="button" class="seg-btn active" data-catmode="material">Materiais (CATMAT · Classes & PDMs)</button>
+            <button type="button" class="seg-btn" data-catmode="servico">Serviços (CATSER · Classes & Itens)</button>
+          </div>
+        </div>
+
+        <div class="catmat-layout">
+          <div class="card catmat-col">
+            <div class="card-header-sm">
+              <h3 id="catalogLeftTitle">Classes CATMAT (Saúde / Grupo 65)</h3>
+              <span class="pill-soft" id="catmatSyncBadge">Catálogo Oficial</span>
+            </div>
+            <div class="inline-search">
+              <input type="text" id="catmatClassFilter" placeholder="Filtrar classe (ex: 6515, 8715, Raio, Manutenção)..." />
+            </div>
+            <div class="class-list" id="catmatClassList"></div>
+          </div>
+
+          <div class="card catmat-col catmat-col-wide">
+            <div class="card-header-sm">
+              <div>
+                <h3 id="pdmPanelTitle">PDMs (Padrão Descritivo de Material)</h3>
+                <p class="muted-xs" id="pdmPanelSub">Selecione uma classe à esquerda ou pesquise por texto PDM (ex: "Raio X", "Monitor", "Seringa")</p>
+              </div>
+              <button type="button" class="btn-primary-sm hidden" id="btnSearchSelectedClass">
+                Buscar Licitações desta Classe
+              </button>
+            </div>
+            <div class="pdm-search-bar">
+              <input type="text" id="pdmTextInput" placeholder='Buscar PDM por texto (ex: "Raio X", "Ultrassom", "Cateter")...' />
+              <button type="button" class="btn-primary-sm" id="btnSearchPdms">Consultar API</button>
+            </div>
+            <div class="pdm-grid" id="pdmList"></div>
+
+            <div class="catmat-items-box hidden" id="catmatItemsBox">
+              <div class="card-header-sm">
+                <h4 id="catmatItemsTitle">Itens CATMAT do PDM</h4>
+                <button type="button" class="btn-ghost-sm" id="btnCloseCatmatItems">Fechar</button>
+              </div>
+              <div id="catmatItemsList" class="items-mini-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: INTELIGÊNCIA DE PREÇOS -->
+      <section class="view-section" id="view-prices">
+        <div class="card search-card">
+          <div class="scope-bar" style="margin-bottom: 12px;">
+            <span class="scope-label">Base de Pesquisa de Preços:</span>
+            <div class="segmented-control" id="priceTypeControl">
+              <button type="button" class="seg-btn active" data-pricetype="material">Materiais (CATMAT)</button>
+              <button type="button" class="seg-btn" data-pricetype="servico">Serviços (CATSER)</button>
+            </div>
+          </div>
+          <form id="priceSearchForm" class="price-form">
+            <div class="field-group field-grow">
+              <label for="inputPriceCatmat" id="labelPriceCode">Código do Item CATMAT (Compras.gov.br — Pesquisa de Preços)</label>
+              <input type="number" id="inputPriceCatmat" placeholder="Ex: 279863, 456468 (Raio X Digital) ou 443435 (Monitor)" required />
+            </div>
+            <div class="field-group" style="width: 150px;">
+              <label for="selectPriceUf">UF (Opcional)</label>
+              <select id="selectPriceUf">
+                <option value="">Brasil</option>
+              </select>
+            </div>
+            <div class="field-actions">
+              <button type="submit" class="btn-primary">Consultar Preços</button>
+            </div>
+          </form>
+          <div class="quick-presets" id="pricePresetsRow">
+            <span class="preset-label">Itens frequentes:</span>
+          </div>
+        </div>
+
+        <div class="kpi-grid hidden" id="priceKpiGrid">
+          <div class="kpi-card">
+            <div class="kpi-label">Menor Preço Homologado</div>
+            <div class="kpi-value mono accent-teal" id="priceMin">—</div>
+            <div class="kpi-meta" id="priceSamples">—</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Mediana de Mercado</div>
+            <div class="kpi-value mono accent-blue" id="priceMedian">—</div>
+            <div class="kpi-meta">Referência robusta contra outliers</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Preço Médio</div>
+            <div class="kpi-value mono" id="priceMean">—</div>
+            <div class="kpi-meta">Média aritmética das atas/pregões</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Maior Preço Praticado</div>
+            <div class="kpi-value mono accent-amber" id="priceMax">—</div>
+            <div class="kpi-meta">Teto histórico identificado</div>
+          </div>
+        </div>
+
+        <div class="card" id="priceResultsCard">
+          <div class="empty-state">
+            Selecione um equipamento acima ou informe um código CATMAT para consultar preços públicos homologados no Compras.gov.br.
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: FUNIL CRM & MONITORES -->
+      <section class="view-section" id="view-pipeline">
+        <div class="card" style="margin-bottom: 18px;">
+          <div class="card-header-sm">
+            <div>
+              <h3>Monitores de Prospecção Salvos</h3>
+              <p class="muted-xs">Execute suas pesquisas recorrentes por Classe CATMAT ou Texto PDM com 1 clique</p>
+            </div>
+          </div>
+          <div class="monitors-grid" id="monitorsGrid"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header-sm">
+            <div>
+              <h3>Funil de Oportunidades (CRM de Licitações)</h3>
+              <p class="muted-xs">Acompanhe licitações médico-hospitalares salvas, altere estágio e registre pareceres técnicos</p>
+            </div>
+          </div>
+          <div class="pipeline-board" id="pipelineBoard"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Slide-over Detail Drawer -->
+  <div class="drawer-backdrop hidden" id="drawerBackdrop"></div>
+  <aside class="detail-drawer hidden" id="detailDrawer" aria-label="Detalhes da Licitação">
+    <div class="drawer-header">
+      <div>
+        <div class="drawer-eyebrow mono" id="drawerControlId">—</div>
+        <h2 id="drawerTitle">Detalhes da Contratação</h2>
+      </div>
+      <button type="button" class="btn-icon-close" id="btnCloseDrawer" aria-label="Fechar">&times;</button>
+    </div>
+    <div class="drawer-body" id="drawerBody"></div>
+  </aside>
+
+  <!-- Toast Notification -->
+  <div class="toast hidden" id="toast"></div>
+
+  <script src="/static/app.js?v=3"></script>
+</body>
+</html>

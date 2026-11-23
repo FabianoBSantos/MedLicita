@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: medlicita
+    runtime: docker
+    plan: free
+    region: ohio
+    healthCheckPath: /api/health
+    envVars:
+      - key: ENV
+        value: production
+      - key: MEDLICITA_DATA_DIR
+        value: /app/data
