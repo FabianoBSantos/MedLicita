@@ -7,6 +7,14 @@ _default_data_dir = "/tmp/medlicita_data" if os.getenv("VERCEL") else str(BASE_D
 DATA_DIR = Path(os.getenv("MEDLICITA_DATA_DIR", _default_data_dir))
 DB_PATH = DATA_DIR / "medlicita.db"
 
+# Conexão PostgreSQL (Neon / Vercel Storage) — se ausente, usa SQLite automaticamente
+DATABASE_URL = (
+    os.getenv("DATABASE_URL")
+    or os.getenv("POSTGRES_URL")
+    or os.getenv("NEON_DATABASE_URL")
+    or ""
+).strip()
+
 # Endpoints oficiais das APIs governamentais brasileiras
 PNCP_SEARCH_URL = "https://pncp.gov.br/api/search/"
 PNCP_CONSULTA_BASE = "https://pncp.gov.br/api/consulta/v1"

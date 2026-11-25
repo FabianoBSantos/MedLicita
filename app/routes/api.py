@@ -18,6 +18,7 @@ from app.database import (
     create_monitor,
     delete_monitor,
     delete_pipeline_item,
+    get_db_status,
     list_monitors,
     list_pipeline,
     update_monitor_run,
@@ -41,6 +42,7 @@ async def health(check_external: bool = Query(False)):
         "status": "ok",
         "service": "MedLicita API",
         "version": "1.0.0",
+        "database": get_db_status(),
         "timestamp": datetime.now().isoformat(),
     }
     if check_external:

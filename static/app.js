@@ -400,10 +400,15 @@ async function checkApiHealth() {
     const res = await apiFetch("/api/health?check_external=true");
     const p = res.external_apis?.pncp;
     const c = res.external_apis?.compras_gov;
+    const db = res.database;
     $("dotPncp").className = `status-dot ${p?.online ? "online" : "offline"}`;
     $("txtPncp").textContent = p?.online ? "Online" : "Indisponível";
     $("dotCompras").className = `status-dot ${c?.online ? "online" : "offline"}`;
     $("txtCompras").textContent = c?.online ? "Online" : "Indisponível";
+    if (db && $("dotDb")) {
+      $("dotDb").className = `status-dot ${db.persistent ? "online" : ""}`;
+      $("txtDb").textContent = db.engine === "postgresql" ? "Neon Postgres" : db.persistent ? "SQLite Local" : "SQLite Temp";
+    }
   } catch {
     $("dotPncp").className = "status-dot offline";
     $("txtPncp").textContent = "Erro";
