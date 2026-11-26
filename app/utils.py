@@ -19,7 +19,10 @@ _WHITESPACE_RE = re.compile(r"\s+")
 
 def normalize_for_search(text: str) -> str:
     nfkd = unicodedata.normalize("NFKD", text or "")
-    return "".join(c for c in nfkd if not unicodedata.combining(c)).lower().strip()
+    base = "".join(c for c in nfkd if not unicodedata.combining(c)).lower()
+    # Trata hífens e barras como separadores (ex.: "Raio-X" casa com "Raio X")
+    base = re.sub(r"[-/]+", " ", base)
+    return _WHITESPACE_RE.sub(" ", base).strip()
 
 
 def clean_html_text(value: Optional[str]) -> str:
@@ -82,21 +85,40 @@ def extract_context_snippet(
     match_start: Optional[int] = None
     match_end: Optional[int] = None
 
-    # 1. Tenta casar a sequência exata de tokens (ex.: "raio x", "alicate crimpador")
+    # 1. Tenta casar a sequência exata de tokens (inclusive com hífen, ex.: "Raio-X" para "Raio X")
     n_q = len(q_tokens)
-    for i in range(len(words_norm) - n_q + 1):
-        if all(q_tokens[k] in words_norm[i + k] for k in range(n_q)):
+    q_phrase = " ".join(q_tokens)
+    for i, wn in enumerate(words_norm):
+        if q_phrase in wn:
             match_start = i
-            match_end = i + n_q
+            match_end = i + 1
             break
 
-    # 2. Fallback: se todos os tokens relevantes (>1 char) existem no texto, ancora no primeiro encontrado
     if match_start is None:
-        sig_tokens = [t for t in q_tokens if len(t) > 1] or q_tokens
-        joined_norm = " ".join(words_norm)
-        if all(tok in joined_norm for tok in sig_tokens):
+        for i in range(len(words_norm) - n_q + 1):
+            if all(
+                (q_tokens[k] in words_norm[i + k].split() if len(q_tokens[k]) == 1 else q_tokens[k] in words_norm[i + k])
+                for k in range(n_q)
+            ):
+                match_start = i
+                match_end = i + n_q
+                break
+
+    # 2. Fallback: exige TODOS os tokens significativos (preservando letras isoladas como "x" em "raio x")
+    if match_start is None:
+        stopwords = {"de", "da", "do", "dos", "das", "para", "com", "em", "no", "na", "e", "a", "o", "as", "os"}
+        sig_tokens = [t for t in q_tokens if t not in stopwords] or q_tokens
+        flat_words = [w for wn in words_norm for w in wn.split()]
+
+        def _tok_present(tok: str) -> bool:
+            if len(tok) == 1:
+                return any(fw == tok for fw in flat_words)
+            return any(tok in fw for fw in flat_words)
+
+        if all(_tok_present(tok) for tok in sig_tokens):
             for i, wn in enumerate(words_norm):
-                if any(tok in wn for tok in sig_tokens):
+                parts = wn.split()
+                if any((tok in parts if len(tok) == 1 else tok in wn) for tok in sig_tokens):
                     match_start = i
                     match_end = i + 1
                     break
