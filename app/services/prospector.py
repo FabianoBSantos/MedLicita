@@ -21,6 +21,7 @@ from app.config import (
     MEDICAL_SERVICE_CLASSES_MAP,
 )
 from app.services.demo_data import get_demo_opportunities, get_demo_price_benchmark
+from app.utils import clean_html_text, extract_context_snippet
 
 
 def _normalize_text(text: str) -> str:
@@ -481,6 +482,8 @@ class ProspectorService:
                 valor_max=valor_max,
                 fonte=fonte,
             )
+            if q_clean:
+                await self._enrich_item_previews(opportunities, q_clean, demo=True)
             diagnostics.append(
                 {
                     "fonte": "Modo Demonstração",
@@ -751,7 +754,7 @@ class ProspectorService:
 
         query_terms = [t for t in ([q_clean] if q_clean else pncp_queries) if t]
 
-        return self._build_search_response(
+        response = self._build_search_response(
             opportunities=opportunities,
             diagnostics=diagnostics,
             matched_pdms=matched_pdms_context,
@@ -762,6 +765,111 @@ class ProspectorService:
             pagina=pagina,
             tamanho_pagina=tamanho_pagina,
         )
+
+        # Quando há busca textual (q), enriquece os primeiros resultados com prévia do item (5 palavras antes e 5 depois)
+        if q_clean and response["opportunities"]:
+            await self._enrich_item_previews(response["opportunities"], q_clean, demo=False)
+
+        return response
+
+    @staticmethod
+    def _extract_item_previews_from_list(
+        raw_items: list[dict[str, Any]], query: str, max_previews: int = 3
+    ) -> tuple[list[dict[str, Any]], int]:
+        previews: list[dict[str, Any]] = []
+        total_matched = 0
+        for it in raw_items:
+            desc = clean_html_text(
+                it.get("descricao") or it.get("descricaoResumida") or it.get("materialOuServicoNome") or ""
+            )
+            comp = clean_html_text(it.get("informacaoComplementar") or "")
+            combined = f"{desc} {comp}".strip()
+            snippet = extract_context_snippet(combined, query, words_before=5, words_after=5)
+            if not snippet:
+                continue
+            total_matched += 1
+            if len(previews) < max_previews:
+                previews.append(
+                    {
+                        "numeroItem": it.get("numeroItem") or it.get("numero") or total_matched,
+                        "snippet": snippet,
+                        "codigoCatmat": it.get("codItemCatalogo") or it.get("codigo_catmat") or it.get("codigoProduto"),
+                        "quantidade": it.get("quantidade") or 0,
+                        "unidadeMedida": it.get("unidadeMedida") or it.get("unidade") or "UN",
+                        "valorTotal": float(it.get("valorTotal") or it.get("valor_total") or 0),
+                    }
+                )
+        return previews, total_matched
+
+    async def _enrich_item_previews(
+        self, opportunities: list[dict[str, Any]], query: str, demo: bool = False
+    ) -> None:
+        """Popula item_previews (5 palavras antes/depois) nas oportunidades retornadas pela busca textual."""
+        pending_pncp: list[dict[str, Any]] = []
+
+        for opp in opportunities:
+            opp.setdefault("item_previews", [])
+            opp.setdefault("total_matched_items", 0)
+            opp["preview_query"] = query
+
+            # 1. Tenta primeiro nos itens já conhecidos (Compras.gov.br / Demo)
+            itens_destaque = opp.get("itens_destaque") or []
+            if itens_destaque:
+                previews, total_m = self._extract_item_previews_from_list(itens_destaque, query)
+                if previews:
+                    opp["item_previews"] = previews
+                    opp["total_matched_items"] = total_m
+                    continue
+
+            # 2. Se for live PNCP com CNPJ/ano/sequencial, entra na fila de prévia rápida (top 15)
+            if not demo and opp.get("cnpj") and opp.get("ano") and opp.get("sequencial"):
+                if len(pending_pncp) < 15:
+                    pending_pncp.append(opp)
+
+        if not pending_pncp:
+            return
+
+        sem = asyncio.Semaphore(6)
+
+        async def _fetch_one(opp: dict[str, Any]) -> None:
+            async with sem:
+                raw_items = await self.pncp.consultar_itens_preview(
+                    cnpj=opp["cnpj"],
+                    ano=int(opp["ano"]),
+                    sequencial=int(opp["sequencial"]),
+                    tamanho_pagina=100,
+                )
+                if not raw_items:
+                    return
+                previews, total_m = self._extract_item_previews_from_list(raw_items, query)
+                if previews:
+                    opp["item_previews"] = previews
+                    opp["total_matched_items"] = total_m
+
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(*(_fetch_one(o) for o in pending_pncp), return_exceptions=True),
+                timeout=6.0,
+            )
+        except asyncio.TimeoutError:
+            pass
+
+    async def get_item_preview_for_opportunity(
+        self, cnpj: str, ano: int, sequencial: int, q: str, demo: bool = False
+    ) -> dict[str, Any]:
+        """Busca sob demanda a prévia (5 palavras antes/depois) do item correspondente em uma licitação."""
+        if demo:
+            for opp in get_demo_opportunities():
+                if opp.get("cnpj") == cnpj and opp.get("ano") == ano and opp.get("sequencial") == sequencial:
+                    previews, total_m = self._extract_item_previews_from_list(opp.get("itens_destaque") or [], q)
+                    return {"item_previews": previews, "total_matched_items": total_m, "query": q}
+            return {"item_previews": [], "total_matched_items": 0, "query": q}
+
+        raw_items, _ = await self.pncp.consultar_itens_compra(
+            cnpj=cnpj, ano=ano, sequencial=sequencial, pagina=1, tamanho_pagina=100, max_paginas=3
+        )
+        previews, total_m = self._extract_item_previews_from_list(raw_items, q)
+        return {"item_previews": previews, "total_matched_items": total_m, "query": q}
 
     def _infer_service_group_from_text(self, text: str) -> Optional[int]:
         norm = _normalize_text(text)
@@ -1030,13 +1138,18 @@ class ProspectorService:
 
         itens = []
         for it in itens_raw:
+            desc_clean = clean_html_text(it.get("descricao") or it.get("materialOuServicoNome") or "")
+            comp_clean = clean_html_text(it.get("informacaoComplementar") or "")
+            # Evita duplicação caso informacaoComplementar seja idêntica à descrição
+            if comp_clean and comp_clean.lower() == desc_clean.lower():
+                comp_clean = ""
             itens.append(
                 {
                     "numeroItem": it.get("numeroItem"),
-                    "descricao": it.get("descricao") or it.get("materialOuServicoNome") or "",
-                    "informacaoComplementar": it.get("informacaoComplementar") or "",
+                    "descricao": desc_clean,
+                    "informacaoComplementar": comp_clean,
                     "quantidade": it.get("quantidade") or 0,
-                    "unidadeMedida": it.get("unidadeMedida") or "UN",
+                    "unidadeMedida": clean_html_text(it.get("unidadeMedida") or "UN"),
                     "valorUnitarioEstimado": float(it.get("valorUnitarioEstimado") or 0),
                     "valorTotal": float(it.get("valorTotal") or 0),
                     "codigoCatmat": it.get("codItemCatalogo") or it.get("codigoProduto"),

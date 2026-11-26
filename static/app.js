@@ -93,6 +93,28 @@ function fmtDate(iso) {
   }
 }
 
+function cleanText(str) {
+  let s = String(str ?? "");
+  if (!s) return "";
+  if (s.includes("<") && s.includes(">")) {
+    s = s
+      .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, " ")
+      .replace(/<sup[^>]*>\s*2\s*<\/sup>/gi, "²")
+      .replace(/<sup[^>]*>\s*3\s*<\/sup>/gi, "³")
+      .replace(/<\/?(?:br|p|div|tr|td|th|li|table|tbody|thead|h[1-6])[^>]*>/gi, " ")
+      .replace(/<[^>]+>/g, " ");
+  }
+  return s
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/\s+/g, " ")
+    .replace(/\s+([,.;:!?])/g, "$1")
+    .trim();
+}
+
 function escapeHtml(str) {
   return String(str ?? "")
     .replaceAll("&", "&amp;")
@@ -103,7 +125,7 @@ function escapeHtml(str) {
 }
 
 function highlightText(text, query) {
-  const safe = escapeHtml(text || "");
+  const safe = escapeHtml(cleanText(text || ""));
   const q = (query || "").trim();
   if (!q || q.length < 2) return safe;
   try {
@@ -1039,6 +1061,36 @@ function getHighlightTerm() {
   return state.localFilters.objeto.trim() || state.localFilters.text.trim() || $("inputQuery").value.trim();
 }
 
+function renderItemPreviewsHtml(o, idx, query, compact = false) {
+  const previews = o.item_previews || [];
+  const previewQuery = o.preview_query || query || "";
+  if (previews.length) {
+    const extra = Math.max(0, Number(o.total_matched_items || previews.length) - previews.length);
+    return `
+      <div class="item-preview-box ${compact ? "compact" : ""}">
+        <div class="item-preview-header">
+          <span>Encontrado nos itens do edital (${o.total_matched_items || previews.length} item${(o.total_matched_items || previews.length) > 1 ? "s" : ""})</span>
+          ${extra > 0 ? `<span>+ ${extra} outro(s)</span>` : `<span>Clique para filtrar na íntegra ↗</span>`}
+        </div>
+        ${previews
+          .map(
+            (p) => `
+          <div class="item-preview-row" data-inspect-filter="${idx}" title="Abrir página de itens já filtrada pelo termo">
+            <span class="item-preview-num mono">Item #${escapeHtml(p.numeroItem)}</span>
+            <span class="item-preview-snippet">${highlightMultiTokens(p.snippet, previewQuery)}</span>
+            ${p.valorTotal ? `<span class="item-preview-val mono">${fmtBRL(p.valorTotal)}</span>` : ""}
+          </div>`
+          )
+          .join("")}
+      </div>`;
+  }
+  // Se houve busca textual e ainda não carregou prévia (ex.: resultado além do top 15), oferece botão sob demanda
+  if (previewQuery && o.cnpj && o.ano && o.sequencial && !o._previewChecked) {
+    return `<button type="button" class="btn-preview-fetch" data-load-preview="${idx}">Localizar "${escapeHtml(previewQuery)}" nos itens</button>`;
+  }
+  return "";
+}
+
 function buildTableRowsHtml(list) {
   const q = getHighlightTerm();
   const savedIds = new Set(state.pipeline.map((p) => p.opportunity_id));
@@ -1057,7 +1109,10 @@ function buildTableRowsHtml(list) {
         <strong>${escapeHtml(o.orgao_nome)}</strong><br/>
         <span class="muted-xs">${escapeHtml(o.municipio || "")}${o.uf ? " / " + escapeHtml(o.uf) : ""}</span>
       </td>
-      <td style="max-width:360px;">${highlightText(o.objeto, q)}</td>
+      <td style="max-width:420px;">
+        <div>${highlightText(o.objeto, q)}</div>
+        ${renderItemPreviewsHtml(o, idx, q, true)}
+      </td>
       <td>
         ${escapeHtml(o.modalidade)}<br/>
         <span class="badge badge-fonte" style="margin-top:4px;">${escapeHtml(o.fonte)}</span>
@@ -1077,7 +1132,40 @@ function buildTableRowsHtml(list) {
 
 function bindRowActions(rootEl, list) {
   rootEl.querySelectorAll("[data-inspect]").forEach((btn) => {
-    btn.addEventListener("click", () => openOpportunityDrawer(list[Number(btn.dataset.inspect)]));
+    btn.addEventListener("click", () => {
+      const opp = list[Number(btn.dataset.inspect)];
+      openOpportunityDrawer(opp, opp.preview_query || $("inputQuery").value.trim());
+    });
+  });
+  rootEl.querySelectorAll("[data-inspect-filter]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const opp = list[Number(el.dataset.inspectFilter)];
+      openOpportunityDrawer(opp, opp.preview_query || $("inputQuery").value.trim());
+    });
+  });
+  rootEl.querySelectorAll("[data-load-preview]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const opp = list[Number(btn.dataset.loadPreview)];
+      const qTerm = opp.preview_query || $("inputQuery").value.trim();
+      if (!opp || !qTerm) return;
+      btn.disabled = true;
+      btn.textContent = "Buscando nos itens...";
+      try {
+        const res = await apiFetch(
+          `/api/opportunities/${opp.cnpj}/${opp.ano}/${opp.sequencial}/item-preview?q=${encodeURIComponent(qTerm)}&demo=${state.demoMode}`
+        );
+        opp.item_previews = res.item_previews || [];
+        opp.total_matched_items = res.total_matched_items || 0;
+        opp._previewChecked = true;
+        if (!opp.item_previews.length) {
+          showToast(`Termo "${qTerm}" encontrado apenas no texto do Objeto (não nos primeiros itens).`);
+        }
+        applyLocalFiltersAndRender({ preserveTableHeader: true });
+      } catch {
+        btn.disabled = false;
+        btn.textContent = "Tentar novamente";
+      }
+    });
   });
   rootEl.querySelectorAll("[data-save]").forEach((btn) => {
     btn.addEventListener("click", () => saveToPipeline(list[Number(btn.dataset.save)], btn));
@@ -1270,6 +1358,7 @@ function renderCards(list, totalLoaded) {
         ${o.numero_controle_pncp ? `<span class="mono"><strong>PNCP:</strong> ${escapeHtml(o.numero_controle_pncp)}</span>` : ""}
       </div>
       <div class="opp-objeto">${highlightText(o.objeto, q)}</div>
+      ${renderItemPreviewsHtml(o, idx, q, false)}
       <div class="opp-footer">
         <span class="muted-xs">Publicação: ${fmtDate(o.data_publicacao)}${o.itens_destaque?.length ? ` · ${o.itens_destaque.length} item(ns) pré-identificado(s)` : ""}</span>
         <div class="opp-actions">
@@ -1292,7 +1381,7 @@ function renderCards(list, totalLoaded) {
 // --- Full-Page Opportunity Detail View (Itens + Editais PNCP + Filtro "Contém Texto") ---
 
 function highlightMultiTokens(text, query) {
-  let safe = escapeHtml(text || "");
+  let safe = escapeHtml(cleanText(text || ""));
   const tokens = (query || "")
     .trim()
     .split(/\s+/)
@@ -1308,7 +1397,7 @@ function highlightMultiTokens(text, query) {
   }
 }
 
-async function openOpportunityDrawer(opp) {
+async function openOpportunityDrawer(opp, initialItemFilter = "") {
   switchView("detail");
   window.scrollTo({ top: 0, behavior: "smooth" });
 
@@ -1361,13 +1450,23 @@ async function openOpportunityDrawer(opp) {
     Number(opp.valor_estimado || 0) ||
     itens.reduce((acc, it) => acc + Number(it.valorTotal || 0), 0);
 
+  // Pré-preenche "Contém texto nos itens" apenas se algum item realmente contém o termo buscado
+  const initialClean = (initialItemFilter || "").trim();
+  const initialTokens = normStr(initialClean).split(/\s+/).filter(Boolean);
+  const hasMatchInItems =
+    initialTokens.length > 0 &&
+    itens.some((it) => {
+      const b = normStr(`${it.descricao || ""} ${it.informacaoComplementar || ""} ${it.codigoCatmat || ""}`);
+      return initialTokens.every((t) => b.includes(t));
+    });
+
   state.detailContext = {
     opp,
     itens,
     arquivos,
     isSrvOpp,
     filters: {
-      contains: "",
+      contains: hasMatchInItems ? initialClean : "",
       exclude: "",
       situacao: "",
       sort: "num_asc",
@@ -1457,6 +1556,7 @@ async function openOpportunityDrawer(opp) {
           <input
             type="text"
             id="itemFilterContains"
+            value="${escapeHtml(state.detailContext.filters.contains)}"
             placeholder='Ex: "raio x", "cateter", "seringa 10ml", "monitor", código CATMAT/CATSER...'
             autocomplete="off"
           />

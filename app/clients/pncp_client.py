@@ -15,6 +15,7 @@ from app.config import (
     PNCP_INTEGRACAO_BASE,
     PNCP_SEARCH_URL,
 )
+from app.utils import clean_html_text
 
 
 class PNCPClient:
@@ -225,6 +226,32 @@ class PNCPClient:
 
         return all_items, (last_err if not all_items else None)
 
+    async def consultar_itens_preview(
+        self, cnpj: str, ano: int, sequencial: int, tamanho_pagina: int = 100
+    ) -> list[dict[str, Any]]:
+        """Busca rápida (timeout curto, sem retries) da primeira página de itens para gerar prévias na listagem."""
+        cnpj_clean = "".join(ch for ch in str(cnpj) if ch.isdigit())
+        if not cnpj_clean or not ano or not sequencial:
+            return []
+        url = f"{PNCP_INTEGRACAO_BASE}/orgaos/{cnpj_clean}/compras/{ano}/{sequencial}/itens"
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(connect=3.0, read=4.0, write=3.0, pool=3.0),
+                headers=HTTP_HEADERS,
+                follow_redirects=True,
+            ) as client:
+                resp = await client.get(url, params={"pagina": 1, "tamanhoPagina": tamanho_pagina})
+                if resp.status_code != 200 or not resp.text.strip():
+                    return []
+                data = resp.json()
+                if isinstance(data, list):
+                    return data
+                if isinstance(data, dict):
+                    return data.get("data") or data.get("items") or []
+        except Exception:
+            return []
+        return []
+
     async def consultar_arquivos_compra(
         self, cnpj: str, ano: int, sequencial: int
     ) -> tuple[list[dict[str, Any]], Optional[str]]:
@@ -280,7 +307,7 @@ class PNCPClient:
             valor_float = 0.0
 
         opp_id = num_controle or str(raw.get("id") or f"pncp-{cnpj}-{ano}-{seq}")
-        objeto_txt = raw.get("description") or raw.get("title") or "Objeto não informado"
+        objeto_txt = clean_html_text(raw.get("description") or raw.get("title") or "Objeto não informado")
         obj_low = objeto_txt.lower()
         srv_signals = (
             "prestação de serviço",
@@ -387,8 +414,8 @@ class PNCPClient:
             "cnpj": cnpj,
             "ano": int(ano) if ano else None,
             "sequencial": int(seq) if seq else None,
-            "titulo": f"{mod_nome} nº {raw.get('numeroCompra') or seq}/{ano}",
-            "objeto": raw.get("objetoCompra") or "Objeto não informado",
+            "titulo": clean_html_text(f"{mod_nome} nº {raw.get('numeroCompra') or seq}/{ano}"),
+            "objeto": clean_html_text(raw.get("objetoCompra") or "Objeto não informado"),
             "orgao_nome": orgao.get("razaoSocial") or "Órgão Público",
             "unidade_nome": unidade.get("nomeUnidade") or "",
             "uf": (unidade.get("ufSigla") or "").upper(),

@@ -190,6 +190,19 @@ async def opportunity_details(
     )
 
 
+@router.get("/opportunities/{cnpj}/{ano}/{sequencial}/item-preview")
+async def opportunity_item_preview(
+    cnpj: str,
+    ano: int,
+    sequencial: int,
+    q: str = Query(..., min_length=1, description="Termo buscado para extrair prévia (5 palavras antes e depois)"),
+    demo: bool = Query(False),
+):
+    return await prospector.get_item_preview_for_opportunity(
+        cnpj=cnpj, ano=ano, sequencial=sequencial, q=q, demo=demo
+    )
+
+
 # --- INTELIGÊNCIA DE PREÇOS (Pesquisa de Preços Compras.gov.br — CATMAT & CATSER) ---
 
 @router.get("/prices/benchmark")

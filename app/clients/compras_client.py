@@ -9,6 +9,7 @@ import httpx
 
 from app.config import COMPRAS_GOV_BASE, HTTP_HEADERS, HTTP_TIMEOUT, MODALIDADES_PNCP
 from app.database import get_cache, set_cache
+from app.utils import clean_html_text
 
 
 class ComprasGovClient:
@@ -431,7 +432,7 @@ class ComprasGovClient:
 
             item_summary = {
                 "numero": row.get("numeroItemPncp") or row.get("numeroItem") or 1,
-                "descricao": row.get("descricaoResumida") or row.get("descricao") or row.get("descItem") or "Item Catálogo",
+                "descricao": clean_html_text(row.get("descricaoResumida") or row.get("descricao") or row.get("descItem") or "Item Catálogo"),
                 "codigo_catmat": row.get("codItemCatalogo") or row.get("codigoItemCatalogo"),
                 "codigo_classe": row.get("codigoClasse"),
                 "codigo_grupo": row.get("codigoGrupo"),
@@ -472,7 +473,7 @@ class ComprasGovClient:
                     "ano": int(ano) if ano and str(ano).isdigit() else None,
                     "sequencial": int(seq) if seq and str(seq).isdigit() else None,
                     "titulo": f"{mod_nome} — {orgao_label}",
-                    "objeto": row.get("objetoCompra") or f"[{tag_prefix}] {item_summary['descricao']}",
+                    "objeto": clean_html_text(row.get("objetoCompra")) or f"[{tag_prefix}] {item_summary['descricao']}",
                     "orgao_nome": orgao_label,
                     "unidade_nome": row.get("nomeUasg") or (f"UASG {uasg_code}" if uasg_code else ""),
                     "uf": uf,
